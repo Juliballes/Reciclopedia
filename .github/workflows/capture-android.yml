@@ -24,7 +24,7 @@ jobs:
           java-version: '17'
 
       - name: Compilar la app Android
-        run: ./gradlew :composeApp:assembleDebug --stacktrace
+        run: ./gradlew :composeApp:assembleDebug
 
       - name: Habilitar aceleración para el emulador
         run: |
