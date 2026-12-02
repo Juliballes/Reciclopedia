@@ -1,0 +1,74 @@
+name: Ejecutar Reciclopedia en Android
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Abrir la app y capturar la pantalla
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Compilar la app Android
+        run: ./gradlew :composeApp:assembleDebug --stacktrace
+
+      - name: Habilitar aceleración para el emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Preparar la verificación de pantalla
+        run: |
+          cat > "$RUNNER_TEMP/capture-reciclopedia.sh" <<'SCRIPT'
+          set -euo pipefail
+          adb shell input keyevent 82
+          adb install -g composeApp/build/outputs/apk/debug/composeApp-debug.apk
+          adb shell am start -W -n ar.edu.uade.reciclopedia/.MainActivity
+          for attempt in {1..12}; do
+            if adb shell uiautomator dump /sdcard/reciclopedia-window.xml >/dev/null 2>&1; then
+              adb pull /sdcard/reciclopedia-window.xml "$RUNNER_TEMP/reciclopedia-window.xml" >/dev/null
+              if grep -Fq 'Encuadre de residuo' "$RUNNER_TEMP/reciclopedia-window.xml"; then
+                adb exec-out screencap -p > Reciclopedia-ejecutada.png
+                test -s Reciclopedia-ejecutada.png
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          adb shell dumpsys activity activities | grep -E 'ResumedActivity|reciclopedia' || true
+          adb logcat -d -s AndroidRuntime:E
+          exit 1
+          SCRIPT
+
+      - name: Ejecutar Reciclopedia en un emulador Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
+          script: bash "$RUNNER_TEMP/capture-reciclopedia.sh"
+
+      - name: Guardar la captura del emulador
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reciclopedia-ejecutada
+          path: Reciclopedia-ejecutada.png
+          if-no-files-found: error
+          retention-days: 7
